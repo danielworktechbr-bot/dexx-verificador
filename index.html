@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Antes de pagar, confira — Verificador de link, Pix e URL</title>
+<style>
+  body{margin:0;background:#f7f2e9;color:#191919;font-family:Georgia,'Times New Roman',serif}
+  main{max-width:640px;margin:0 auto;padding:32px 20px 48px}
+  .kicker{font-family:Arial,sans-serif;font-size:13px;letter-spacing:.14em;color:#b3271e;font-weight:700}
+  h1{font-size:40px;line-height:1.08;margin:10px 0 8px}
+  p.sub{font-family:Arial,sans-serif;font-size:17px;line-height:1.5;color:#444}
+  textarea{width:100%;box-sizing:border-box;min-height:96px;padding:14px;font-size:16px;
+    border:1px solid #c9bfa9;border-radius:6px;background:#fffdf8;font-family:Arial,sans-serif}
+  button{margin-top:12px;background:#191919;color:#fff;border:0;border-radius:6px;
+    padding:14px 22px;font-size:16px;font-family:Arial,sans-serif;cursor:pointer}
+  #resultado{margin-top:26px;border-top:1px solid #d8cdb6;padding-top:18px;display:none}
+  .score{font-size:44px;font-weight:700}
+  .nivel{font-family:Arial,sans-serif;font-size:14px;letter-spacing:.1em;text-transform:uppercase}
+  ul{font-family:Arial,sans-serif;font-size:16px;line-height:1.55;padding-left:20px}
+  .acao{font-family:Arial,sans-serif;font-size:16px;line-height:1.55;background:#fffdf8;
+    border-left:4px solid #1e6b4a;padding:12px 14px}
+  .upload{margin-top:22px;border:1.5px dashed #b3a37f;border-radius:6px;
+    padding:18px;background:#fffdf8;font-family:Arial,sans-serif}
+  .upload strong{font-size:16px}
+  .upload p{margin:6px 0 12px;font-size:14px;line-height:1.5;color:#444}
+  .upload input[type=file]{font-size:15px;max-width:100%}
+  #status{margin-top:12px;font-family:Arial,sans-serif;font-size:15px;color:#1e6b4a;display:none}
+  #extraido{margin-top:14px;font-family:Arial,sans-serif;font-size:15px;line-height:1.55;display:none}
+  footer{margin-top:36px;font-family:Arial,sans-serif;font-size:13px;color:#666;line-height:1.6}
+</style>
+</head>
+<body>
+<main>
+  <div class="kicker">ANTES DE PAGAR, CONFIRA</div>
+  <h1>Verificador de link, Pix e URL</h1>
+  <p class="sub">Cole o link, a chave Pix, o Pix copia e cola ou a mensagem que
+  você recebeu. A conferência roda no seu aparelho — nada é enviado nem guardado.</p>
+  <textarea id="entrada" placeholder="Cole aqui o link, a chave Pix ou a mensagem recebida"></textarea>
+  <button id="conferir">Conferir antes de pagar</button>
+
+  <div class="upload" id="upload">
+    <strong>Recebeu um print ou um PDF?</strong>
+    <p>Envie a imagem da conversa/boleto ou o PDF. A leitura (OCR e texto
+    do PDF) acontece no seu aparelho: o arquivo não é enviado para nenhum
+    servidor e nada fica guardado. Depois confira o texto lido na caixa
+    acima antes de confiar no resultado.</p>
+    <input type="file" id="arquivo" accept="image/*,.pdf,application/pdf">
+    <div id="status"></div>
+    <div id="extraido"></div>
+  </div>
+
+  <section id="resultado">
+    <div class="nivel" id="nivel"></div>
+    <div class="score" id="score"></div>
+    <ul id="motivos"></ul>
+    <p class="acao" id="acao"></p>
+  </section>
+
+  <footer>
+    Isto é uma conferência de sinais, não uma garantia. A confirmação final é
+    sempre na tela do seu banco: nome e instituição de quem recebe.
+    Nunca informe senha ou código de verificação aqui ou em qualquer página
+    que peça isso.<br><br>
+    @dexx.offsec · grátis · sem cadastro
+  </footer>
+</main>
+<!-- Leitura no aparelho: pdf.js extrai o texto do PDF e Tesseract.js faz
+     OCR de imagem/PDF escaneado. As bibliotecas vêm de CDN; o arquivo da
+     pessoa nunca sai do aparelho. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+const MARCAS={nubank:["nubank.com.br"],itau:["itau.com.br"],bradesco:["bradesco.com.br"],
+santander:["santander.com.br"],caixa:["caixa.gov.br"],bancodobrasil:["bb.com.br"],
+correios:["correios.com.br"],mercadolivre:["mercadolivre.com.br"],
+mercadopago:["mercadopago.com.br"],amazon:["amazon.com.br"],netflix:["netflix.com"],
+gov:["gov.br"],receita:["gov.br"],detran:["gov.br"],pix:["bcb.gov.br"]};
+const ENCURTADORES=new Set(["bit.ly","tinyurl.com","t.co","goo.gl","ow.ly","is.gd","cutt.ly","rebrand.ly","abre.ai","shre.ink"]);
+const TLD=[".xyz",".top",".click",".buzz",".online",".site",".live",".shop",".fun",".icu",".monster",".quest"];
+const URGENCIA=["urgente","agora","imediato","ultima chance","conta bloqueada","conta sera bloqueada","regularize","evite o bloqueio","premio","voce ganhou","taxa de liberacao","pague a taxa"];
+const semAcento=s=>s.normalize("NFKD").replace(/[\u0300-\u036f]/g,"");
+function registravel(host){const p=host.split(".");
+  if(host.endsWith(".br")&&p.length>=3)return p.slice(-3).join(".");
+  return p.slice(-2).join(".");}
+function acao(score){
+  if(score>=60)return"Não pague e não clique. Confirme por outro canal (ligue para o número oficial ou fale com a pessoa por um número que você já conhece). Se já pagou, conteste no aplicativo do banco agora.";
+  if(score>=30)return"Pause antes de pagar. Confira no aplicativo do banco o nome e a instituição de quem vai receber e confirme por outro canal.";
+  return"Nenhum sinal forte encontrado, mas isso não é garantia. Antes de confirmar, confira nome e instituição de quem recebe na tela do seu banco.";}
+function analisarUrl(texto){
+  let score=0;const motivos=[];
+  const url=/:\/\//.test(texto)?texto:"https://"+texto;
+  let p;try{p=new URL(url)}catch(e){return{score:50,motivos:["O endereço está incompleto ou mal formado."]};}
+  const host=p.hostname.toLowerCase(),dom=registravel(host);
+  if(p.protocol==="http:"){score+=15;motivos.push("O link usa http, sem a proteção do https.");}
+  if(/^\d{1,3}(\.\d{1,3}){3}$/.test(host)){score+=40;motivos.push("O endereço é um número (IP), não o nome de uma empresa.");}
+  if(host.includes("xn--")){score+=35;motivos.push("O domínio usa caracteres disfarçados (punycode), truque comum para imitar site conhecido.");}
+  if(ENCURTADORES.has(dom)){score+=25;motivos.push("É um link encurtado: não dá para ver para onde ele leva.");}
+  if(TLD.some(t=>dom.endsWith(t))){score+=15;motivos.push("O final do domínio é de um tipo muito usado em golpes.");}
+  if((host.match(/\./g)||[]).length>=4){score+=15;motivos.push("O endereço tem subdomínios demais, para esconder o domínio real.");}
+  const rotulo=dom.split(".")[0];
+  if((rotulo.match(/-/g)||[]).length>=2||(rotulo.match(/\d/g)||[]).length>=3){score+=15;motivos.push("O nome do domínio mistura hífens e números, padrão de site falso.");}
+  const hostLimpo=semAcento(host).replace(/-/g,"");
+  for(const[marca,oficiais]of Object.entries(MARCAS)){
+    if(hostLimpo.includes(marca)&&!oficiais.some(o=>dom===o||dom.endsWith("."+o))){
+      score+=45;motivos.push(`O endereço cita “${marca}”, mas não é o domínio oficial (${oficiais.join(", ")}).`);break;}}
+  const caminho=semAcento((p.pathname+p.search).toLowerCase());
+  const achadas=["login","senha","pix","bonus","premio","atualizar-cadastro","verificar-conta","desbloquear","regularizar"].filter(w=>caminho.includes(w));
+  if(achadas.length){score+=10;motivos.push("O caminho do link fala em "+[...new Set(achadas)].slice(0,3).join(", ")+" — isca comum de página falsa.");}
+  return{score:Math.min(score,100),motivos};}
+function crc16(s){let crc=0xFFFF;for(let i=0;i<s.length;i++){crc^=s.charCodeAt(i)<<8;
+  for(let j=0;j<8;j++)crc=(crc&0x8000)?((crc<<1)^0x1021)&0xFFFF:(crc<<1)&0xFFFF;}
+  return crc.toString(16).toUpperCase().padStart(4,"0");}
+function tlv(s){const c={};let i=0;while(i+4<=s.length){const tag=s.slice(i,i+2),tam=parseInt(s.slice(i+2,i+4),10);
+  if(isNaN(tam))break;c[tag]=s.slice(i+4,i+4+tam);i+=4+tam;}return c;}
+function analisarPix(texto){
+  let score=0;const motivos=[];const campos=tlv(texto);
+  if(campos["00"]!=="01"||!campos["26"])return{score:60,motivos:["O código não segue o padrão do Pix copia e cola."]};
+  const mai=tlv(campos["26"]);
+  if((mai["00"]||"").toLowerCase()!=="br.gov.bcb.pix"){score+=50;motivos.push("O código não se identifica como Pix do Banco Central.");}
+  const corte=texto.lastIndexOf("6304");
+  if(corte<0||crc16(texto.slice(0,corte+4))!==texto.slice(corte+4).toUpperCase()){
+    score+=50;motivos.push("O código de conferência (CRC) não bate: o código foi alterado ou montado errado.");}
+  const nome=(campos["59"]||"").trim(),cidade=(campos["60"]||"").trim();
+  if(!nome){score+=20;motivos.push("O código não traz o nome de quem recebe.");}
+  else motivos.push(`Quem recebe, segundo o código: ${nome}${cidade?" ("+cidade+")":""}${campos["54"]?" · valor R$ "+campos["54"].replace(".",","):""}. Confira se é exatamente quem você espera.`);
+  return{score:Math.min(score,100),motivos};}
+function analisarChave(texto){
+  if(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(texto))
+    return{score:20,motivos:["É uma chave aleatória: ela não mostra quem recebe. Confira nome e instituição na tela do banco antes de confirmar."]};
+  if(texto.includes("@"))return{score:0,motivos:["Chave de e-mail. Confira se o nome que aparece no banco é de quem você espera."]};
+  const d=texto.replace(/\D/g,"");
+  if([10,11,13].includes(d.length))return{score:0,motivos:["Chave de telefone ou CPF. Se o pedido veio por mensagem, ligue para o número que você já conhece antes de pagar e confira o nome no banco."]};
+  return{score:40,motivos:["Não reconheci o formato dessa chave. Não pague sem confirmar com quem pediu, por outro canal."]};}
+function analisarTexto(texto){
+  let score=0;const motivos=[];const baixo=semAcento(texto.toLowerCase());
+  const achadas=URGENCIA.filter(p=>baixo.includes(p));
+  if(achadas.length){score+=Math.min(15*achadas.length,45);
+    motivos.push("A mensagem usa pressão e urgência (“"+achadas.slice(0,3).join("”, “")+"”), o truque mais comum para fazer você pagar sem pensar.");}
+  if(/https?:\/\/|www\./.test(texto)){score+=10;motivos.push("A mensagem traz um link. Não clique: abra o aplicativo oficial por conta própria.");}
+  if(!motivos.length)motivos.push("Nenhuma palavra de pressão encontrada no texto.");
+  return{score:Math.min(score,100),motivos};}
+function analisar(entrada){
+  const texto=(entrada||"").trim();
+  if(!texto)return{score:0,motivos:["Cole um link, uma chave Pix, um Pix copia e cola ou a mensagem recebida."]};
+  if(texto.startsWith("000201"))return analisarPix(texto);
+  if(!texto.includes(" ")&&(/https?:\/\/|www\.|\.[a-z]{2,}(\/|$|\?)/.test(texto)))return analisarUrl(texto);
+  if(!texto.includes(" ")&&(texto.includes("@")||/^[\d.\-+()]+$/.test(texto)||/^[0-9a-fA-F-]{36}$/.test(texto)))return analisarChave(texto);
+  return analisarTexto(texto);}
+function extrairDeTexto(texto){
+  const bruto=texto||"";
+  const pix=[];
+  for(const m of bruto.matchAll(/000201/g)){
+    const resto=bruto.slice(m.index);
+    const fim=resto.match(/6304[0-9A-Fa-f]{4}/);
+    if(!fim)continue;
+    const trecho=resto.slice(0,fim.index+fim[0].length);
+    const variantes=[trecho.replace(/[\r\n\t]+/g,"").trim(),
+                     trecho.replace(/\s+/g,"")];
+    let escolhido=variantes[0];
+    for(const v of variantes){
+      const corte=v.lastIndexOf("6304");
+      if(corte>0&&crc16(v.slice(0,corte+4))===v.slice(corte+4).toUpperCase()){
+        escolhido=v;break;}}
+    if(!pix.includes(escolhido))pix.push(escolhido);}
+  const links=[];
+  for(const m of bruto.matchAll(/https?:\/\/[^\s<>()\[\]"']+|www\.[^\s<>()\[\]"']+/gi)){
+    const l=m[0].replace(/[.,;:!?]+$/,"");if(!links.includes(l))links.push(l);}
+  const chaves=[];
+  const padroes=[/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g,
+    /[\w.+-]+@[\w-]+\.[\w.-]+/g,/\d{3}\.\d{3}\.\d{3}-\d{2}/g,
+    /\+55\s?\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}/g];
+  for(const p of padroes)for(const m of bruto.matchAll(p)){
+    if(!chaves.includes(m[0])&&!pix.some(c=>c.includes(m[0])))chaves.push(m[0]);}
+  const valores=[];
+  for(const m of bruto.matchAll(/R\$\s?\d{1,3}(?:\.\d{3})*,\d{2}/g))
+    if(!valores.includes(m[0]))valores.push(m[0]);
+  return{links,chaves,pix,valores};}
+function analisarDocumento(texto){
+  const ex=extrairDeTexto(texto);
+  const base=analisarTexto(texto);
+  let score=base.score;const motivos=[...base.motivos];
+  for(const link of ex.links.slice(0,5)){const p=analisarUrl(link);
+    score=Math.max(score,p.score);motivos.push(...p.motivos.map(m=>"Link "+link+": "+m));}
+  for(const codigo of ex.pix.slice(0,3)){const p=analisarPix(codigo);
+    score=Math.max(score,p.score);motivos.push(...p.motivos.map(m=>"Pix copia e cola: "+m));}
+  for(const chave of ex.chaves.slice(0,5)){const p=analisarChave(chave);
+    score=Math.max(score,p.score);motivos.push(...p.motivos.map(m=>"Chave "+chave+": "+m));}
+  if(ex.valores.length)motivos.push("Valor citado no documento: "+ex.valores.slice(0,3).join(", ")+". Confira se é o valor que você esperava pagar.");
+  if(!ex.links.length&&!ex.chaves.length&&!ex.pix.length&&!ex.valores.length)
+    motivos.push("Não encontrei link, chave Pix nem valor no texto lido. Confira o texto extraído na caixa acima — se a leitura falhou, cole o conteúdo manualmente.");
+  return{score:Math.min(score,100),motivos,extraido:ex};}
+function mostrar(r){
+  const sec=document.getElementById("resultado");sec.style.display="block";
+  document.getElementById("nivel").textContent=r.score>=60?"Risco alto":r.score>=30?"Atenção":"Sem sinais fortes";
+  document.getElementById("score").textContent=r.score+" / 100";
+  document.getElementById("motivos").innerHTML=r.motivos.map(m=>"<li>"+m.replace(/</g,"&lt;")+"</li>").join("");
+  document.getElementById("acao").textContent=acao(r.score);}
+document.getElementById("conferir").addEventListener("click",()=>{
+  mostrar(analisar(document.getElementById("entrada").value));});
+
+/* ---- Leitura de print (OCR) e PDF, tudo no aparelho ---- */
+const statusEl=document.getElementById("status");
+function status(msg){statusEl.style.display="block";statusEl.textContent=msg;}
+async function ocrImagem(fonte,rotulo){
+  const{data}=await Tesseract.recognize(fonte,"por+eng",{logger:m=>{
+    if(m.status==="recognizing text")
+      status(rotulo+" "+Math.round(m.progress*100)+"%");}});
+  return data.text||"";}
+async function lerPdf(arquivo){
+  if(!window.pdfjsLib)throw new Error("biblioteca de PDF não carregou");
+  pdfjsLib.GlobalWorkerOptions.workerSrc=
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const pdf=await pdfjsLib.getDocument({data:await arquivo.arrayBuffer()}).promise;
+  const paginas=Math.min(pdf.numPages,5);let texto="";
+  for(let i=1;i<=paginas;i++){
+    status("Lendo o PDF, página "+i+" de "+paginas+"…");
+    const pagina=await pdf.getPage(i);
+    const conteudo=await pagina.getTextContent();
+    texto+=conteudo.items.map(it=>it.str).join(" ")+"\n";}
+  if(texto.replace(/\s/g,"").length>=40)return texto;
+  /* PDF escaneado, sem camada de texto: desenha e faz OCR (até 3 páginas) */
+  texto="";
+  for(let i=1;i<=Math.min(pdf.numPages,3);i++){
+    const pagina=await pdf.getPage(i);
+    const viewport=pagina.getViewport({scale:2});
+    const canvas=document.createElement("canvas");
+    canvas.width=viewport.width;canvas.height=viewport.height;
+    await pagina.render({canvasContext:canvas.getContext("2d"),viewport}).promise;
+    texto+=await ocrImagem(canvas,"Lendo a imagem do PDF, página "+i+"…")+"\n";}
+  return texto;}
+document.getElementById("arquivo").addEventListener("change",async ev=>{
+  const arquivo=ev.target.files[0];if(!arquivo)return;
+  const caixa=document.getElementById("extraido");caixa.style.display="none";
+  if(arquivo.size>15*1024*1024){status("Arquivo muito grande (máximo 15 MB).");return;}
+  try{
+    let texto="";
+    if(arquivo.type==="application/pdf"||/\.pdf$/i.test(arquivo.name)){
+      texto=await lerPdf(arquivo);
+    }else if(arquivo.type.startsWith("image/")){
+      if(!window.Tesseract)throw new Error("biblioteca de leitura não carregou");
+      texto=await ocrImagem(arquivo,"Lendo o print…");
+    }else{status("Envie uma imagem (print) ou um PDF.");return;}
+    texto=texto.trim();
+    if(!texto){status("Não consegui ler texto nesse arquivo. Tente um print mais nítido ou cole o conteúdo na caixa acima.");return;}
+    document.getElementById("entrada").value=texto;
+    const r=analisarDocumento(texto);
+    const ex=r.extraido;
+    const achados=[...ex.links.map(l=>"link: "+l),
+      ...ex.chaves.map(c=>"chave Pix: "+c),
+      ...ex.pix.map(()=>"Pix copia e cola encontrado"),
+      ...ex.valores.map(v=>"valor: "+v)];
+    caixa.style.display="block";
+    caixa.innerHTML="<strong>Encontrei no arquivo:</strong> "+
+      (achados.length?achados.map(a=>a.replace(/</g,"&lt;")).join(" · ")
+                     :"nenhum link, chave ou valor")+
+      "<br>Confira o texto lido na caixa acima: leitura automática pode errar letra ou número.";
+    status("Leitura concluída no seu aparelho. Nada foi enviado nem guardado.");
+    mostrar(r);
+  }catch(e){
+    status("Não consegui ler esse arquivo ("+(e.message||e)+"). Confira sua conexão para carregar a leitura ou cole o conteúdo na caixa acima.");
+  }finally{ev.target.value="";}});
+</script>
+</body>
+</html>
